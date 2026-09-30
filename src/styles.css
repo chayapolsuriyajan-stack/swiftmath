@@ -404,3 +404,13 @@ input, select {
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.001s !important; transition-duration: 0.001s !important; }
 }
+
+/* ---------- startup ---------- */
+.steps { list-style: none; margin: 0 auto; padding: 0; max-width: 280px; text-align: left; font-size: 15px; color: var(--muted); }
+.steps li { display: flex; align-items: center; gap: 10px; padding: 5px 0; transition: color 0.2s; }
+.steps li::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--surface-2); flex: none; transition: background 0.2s; }
+.steps li.active { color: var(--text); }
+.steps li.active::before { background: var(--accent); animation: pulse 1s ease-in-out infinite; }
+.steps li.done { color: var(--text); }
+.steps li.done::before { background: var(--good); }
+@keyframes pulse { 50% { opacity: 0.35; } }

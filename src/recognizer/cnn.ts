@@ -114,12 +114,60 @@ export function softmax(z: Float32Array): Float32Array {
 }
 
 let loading: Promise<DigitCnn> | null = null;
+const listeners = new Set<(fraction: number) => void>();
+let lastFraction = 0;
 
-/** Fetch + build the model once (browser). */
-export function loadCnn(base = import.meta.env?.BASE_URL ?? '/'): Promise<DigitCnn> {
+const report = (f: number) => {
+  lastFraction = f;
+  listeners.forEach((cb) => cb(f));
+};
+
+/** Download with progress when the server tells us the size; plain fetch otherwise. */
+async function fetchBin(url: string): Promise<ArrayBuffer> {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`${url}: ${res.status}`);
+  const total = Number(res.headers.get('content-length')) || 0;
+  if (!res.body || !total) return res.arrayBuffer();
+  const reader = res.body.getReader();
+  const out = new Uint8Array(total);
+  let got = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (got + value.length > out.length) return new Response(new Blob([out.slice(0, got), value])).arrayBuffer(); // size header lied
+    out.set(value, got);
+    got += value.length;
+    report(Math.min(0.99, got / total));
+  }
+  return out.buffer.slice(0, got);
+}
+
+/**
+ * Fetch + build the model once (browser). `onProgress` gets 0..1 while downloading.
+ * A failed load is not cached, so the next call retries.
+ */
+export function loadCnn(onProgress?: (fraction: number) => void): Promise<DigitCnn> {
+  if (onProgress) {
+    listeners.add(onProgress);
+    onProgress(lastFraction);
+  }
+  const base = import.meta.env?.BASE_URL ?? '/';
   loading ??= Promise.all([
-    fetch(`${base}model/digits.json`).then((r) => r.json() as Promise<Manifest>),
-    fetch(`${base}model/digits.bin`).then((r) => r.arrayBuffer()),
-  ]).then(([m, b]) => new DigitCnn(m, b));
+    fetch(`${base}model/digits.json`).then((r) => {
+      if (!r.ok) throw new Error(`digits.json: ${r.status}`);
+      return r.json() as Promise<Manifest>;
+    }),
+    fetchBin(`${base}model/digits.bin`),
+  ]).then(
+    ([m, b]) => {
+      report(1);
+      return new DigitCnn(m, b);
+    },
+    (e) => {
+      loading = null;
+      lastFraction = 0;
+      throw e;
+    },
+  );
   return loading;
 }

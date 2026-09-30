@@ -7,6 +7,8 @@ A web take on *Quick Math – Mental Arithmetic*: timed mental math where you wr
 - Pencil input with graphite-style ink: pressure sets darkness and width, tilt gives shading, a hover dot shows where the tip will land, and there's palm rejection and scratch-out to erase.
 - The next question is previewed faintly under the current one.
 - High scores are kept per device across all players. An online leaderboard (Vercel Functions + Upstash Redis in `api/`) is built but switched off: set `ONLINE = true` in `src/store/scores.ts` once a Redis store is connected.
+- A run in progress survives a reload, a killed tab or a relaunched PWA: it offers to resume with your question, time and mistakes intact. If the browser's storage stalls, the app recovers instead of hanging on a blank page.
+- First start shows real loading progress (saved data, then the handwriting model).
 - Installable PWA that plays fully offline.
 
 ## Develop

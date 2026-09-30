@@ -1,10 +1,37 @@
-import { CATEGORIES } from '../game/levels';
+import { CATEGORIES, category, QUESTIONS } from '../game/levels';
 import { profile } from '../state';
+import { clearRun, loadRun } from '../store/run';
 import { progressFor } from '../store/scores';
 import { frag, h, icon, nav } from '../ui';
 
 export function homeScreen(root: HTMLElement) {
   const p = profile()!;
+  const saved = loadRun(p.id);
+  const savedCat = saved && category(saved.cat);
+  const resumeBanner =
+    saved && savedCat
+      ? h(
+          'div.calib-banner',
+          null,
+          h(
+            'div.grow',
+            null,
+            h('b', null, 'Pick up where you left off'),
+            h('span.muted', null, `${savedCat.name} · Level ${saved.lvl + 1} · question ${saved.idx + 1} of ${QUESTIONS}`),
+          ),
+          h(
+            'button.btn.small',
+            {
+              onclick: () => {
+                clearRun();
+                resumeBanner?.remove();
+              },
+            },
+            'Discard',
+          ),
+          h('button.btn.small.primary', { onclick: () => nav(`#/play/${saved.cat}/${saved.lvl}/resume`) }, 'Resume'),
+        )
+      : null;
   const tiles = CATEGORIES.map((c) => {
     const meta = h('div.meta', null, h('span', null, '0 / 36 ★'), h('span', null, '0/12'));
     const fill = h('i', { style: { width: '0%' } });
@@ -32,6 +59,7 @@ export function homeScreen(root: HTMLElement) {
         p.name,
       ),
     ),
+    resumeBanner,
     !p.calibrated &&
       h(
         'div.calib-banner',

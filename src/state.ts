@@ -49,7 +49,6 @@ export async function boot() {
   state.profiles = (await db.get<Profile[]>('kv', 'profiles')) ?? [];
   if (!profile()) state.settings.profileId = state.profiles[0]?.id ?? null;
   await saveSettings();
-  loadCnn(); // warm the model cache in the background
 }
 
 export const saveSettings = () => db.put('kv', state.settings, 'settings');

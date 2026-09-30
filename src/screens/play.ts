@@ -4,13 +4,14 @@ import type { Stroke } from '../ink/stroke';
 import type { Reading, Recognizer } from '../recognizer';
 import { persistSamples, profile, recognizer, saveProfiles, state } from '../state';
 import { localRank, recordRun } from '../store/scores';
+import { clearRun, loadRun, saveRun } from '../store/run';
 import { fmtTime, h, icon, iconBtn, nav, starsEl } from '../ui';
 import { createWriter } from './writer';
 
 /** readings below this top-2 margin are treated as "couldn't read", not as wrong answers */
 const UNSURE = 0.25;
 
-export function playScreen(root: HTMLElement, [catId, lvlStr]: string[]) {
+export function playScreen(root: HTMLElement, [catId, lvlStr, mode]: string[]) {
   const cat = category(catId);
   const lvlIdx = Number(lvlStr);
   const level = cat?.levels[lvlIdx];
@@ -53,7 +54,10 @@ export function playScreen(root: HTMLElement, [catId, lvlStr]: string[]) {
 
   const countdown = h('div.countdown');
   root.append(
-    h('div.play-top', null, iconBtn(icon.close, 'Quit', () => nav(`#/cat/${cat.id}`)), h('div.bar', null, fill), timer),
+    h('div.play-top', null, iconBtn(icon.close, 'Quit', () => {
+      clearRun();
+      nav(`#/cat/${cat.id}`);
+    }), h('div.bar', null, fill), timer),
     h('div.problem-area', null, problemEl, nextEl, reading),
     writer.el,
   );
@@ -101,10 +105,105 @@ export function playScreen(root: HTMLElement, [catId, lvlStr]: string[]) {
     raf = requestAnimationFrame(tick);
   }
 
+  // ---------- persistence ----------
+  const elapsed = () => performance.now() - t0;
+  function persist() {
+    if (phase !== 'playing') return;
+    saveRun({
+      profile: prof.id,
+      cat: cat!.id,
+      lvl: lvlIdx,
+      problems,
+      idx,
+      mistakes,
+      elapsed: elapsed(),
+      penalty,
+      savedAt: Date.now(),
+    });
+  }
+  // the clock keeps running until the page is gone, so freeze it on the way out
+  const onHide = () => persist();
+  window.addEventListener('pagehide', onHide);
+  document.addEventListener('visibilitychange', onHide);
+
+  function resume(r: NonNullable<ReturnType<typeof loadRun>>) {
+    problems = r.problems;
+    idx = r.idx;
+    mistakes = r.mistakes;
+    penalty = r.penalty;
+    state.warmedUp = true;
+    phase = 'playing';
+    t0 = performance.now() - r.elapsed; // time spent away doesn't count against the run
+    fill.style.width = `${(idx / QUESTIONS) * 100}%`;
+    renderProblem(problems[idx], problems[idx + 1]);
+    writer.hint('Write the answer');
+    persist();
+    tick();
+  }
+
+  function offerResume(r: NonNullable<ReturnType<typeof loadRun>>) {
+    // show where they were, but keep the clock and the pad idle until they choose
+    fill.style.width = `${(r.idx / QUESTIONS) * 100}%`;
+    timer.textContent = fmtTime(r.elapsed + r.penalty);
+    const sheet = h(
+      'div.overlay',
+      null,
+      h(
+        'div.sheet',
+        null,
+        h('h2', null, 'Welcome back'),
+        h('div.muted', null, `${cat!.name} · Level ${lvlIdx + 1}`),
+        h(
+          'div.stats',
+          { style: { gridTemplateColumns: 'repeat(2, 1fr)' } },
+          h('div.stat', null, h('b', null, `${r.idx + 1}/${QUESTIONS}`), h('span', null, 'Question')),
+          h('div.stat', null, h('b', null, fmtTime(r.elapsed + r.penalty)), h('span', null, 'Time so far')),
+        ),
+        h(
+          'div.sheet-actions',
+          null,
+          h(
+            'button.btn',
+            {
+              onclick: () => {
+                sheet.remove();
+                clearRun();
+                fill.style.width = '0%';
+                timer.textContent = '0.0';
+                begin0();
+              },
+            },
+            'Start over',
+          ),
+          h(
+            'button.btn.primary',
+            {
+              onclick: () => {
+                sheet.remove();
+                resume(r);
+              },
+            },
+            'Resume',
+          ),
+        ),
+      ),
+    );
+    root.append(sheet);
+  }
+
   // ---------- flow ----------
   async function start() {
     rec = await recognizer();
     if (!alive) return;
+    const saved = loadRun(prof.id);
+    if (saved && saved.cat === cat!.id && saved.lvl === lvlIdx) {
+      if (mode === 'resume') return resume(saved); // "Resume" on the home screen: no extra prompt
+      return offerResume(saved);
+    }
+    begin0();
+  }
+
+  function begin0() {
     const need = state.settings.warmup === 'always' || (state.settings.warmup === 'session' && !state.warmedUp);
     if (need) startWarmup();
     else startCountdown();
@@ -162,6 +261,7 @@ export function playScreen(root: HTMLElement, [catId, lvlStr]: string[]) {
     t0 = performance.now();
     renderProblem(problems[0], problems[1]);
     writer.hint('Write the answer');
+    persist();
     tick();
   }
 
@@ -174,6 +274,7 @@ export function playScreen(root: HTMLElement, [catId, lvlStr]: string[]) {
       return finish();
     }
     renderProblem(problems[idx], problems[idx + 1], true);
+    persist();
   }
 
   // ---------- input ----------
@@ -215,6 +316,7 @@ export function playScreen(root: HTMLElement, [catId, lvlStr]: string[]) {
     mistakes++;
     penalty += MISTAKE_PENALTY_MS;
     setSlot(text, 'bad');
+    persist(); // a mistake is part of the run: a reload must not wipe the penalty
     shake();
     writer.pad.tint(getComputedStyle(root).getPropertyValue('--bad'));
     timer.classList.add('penalty');
@@ -244,6 +346,7 @@ export function playScreen(root: HTMLElement, [catId, lvlStr]: string[]) {
     if (phase !== 'playing') return;
     mistakes++;
     penalty += MISTAKE_PENALTY_MS;
+    persist();
     setSlot(String(problems[idx].answer), 'bad');
     locked = true;
     setTimeout(() => {
@@ -284,6 +387,7 @@ export function playScreen(root: HTMLElement, [catId, lvlStr]: string[]) {
   // ---------- results ----------
   async function finish() {
     phase = 'done';
+    clearRun();
     cancelAnimationFrame(raf);
     const total = Math.round(performance.now() - t0 + penalty);
     timer.textContent = fmtTime(total);
@@ -340,6 +444,8 @@ export function playScreen(root: HTMLElement, [catId, lvlStr]: string[]) {
 
   start();
   return () => {
+    window.removeEventListener('pagehide', onHide);
+    document.removeEventListener('visibilitychange', onHide);
     alive = false;
     cancelAnimationFrame(raf);
     writer.destroy();
